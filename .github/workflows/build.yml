@@ -1,34 +1,123 @@
-name: Build Android APK
+name: Build WWE Answer APK
 
 on:
   push:
-    branches: [main]
+    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
 
-      - name: Extract Android project
-        run: |
-          unzip -o WW-TALKS-AI-starter.zip -d .
-
-      - name: Set up Java
-        uses: actions/setup-java@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: 17
 
-      - name: Build APK
-        run: gradle assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: WW-TALKS-AI-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
+          gradle-version: 8.7
+
+      - name: Split code files into project files
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          D = 'app/src/main/java/com/nayan/wweanswer/'
+          def read(path):
+              text = open(path, encoding='utf-8', errors='replace').read()
+              return text.replace('\r\n', '\n').split('\n')
+          def nxt(lines, i):
+              j = i + 1
+              while j < len(lines) and lines[j].strip() == '':
+                  j += 1
+              return lines[j].strip() if j < len(lines) else ''
+          def kind(lines, i):
+              l = lines[i]
+              s = l.strip()
+              if l.startswith('pluginManagement {'):
+                  return 'settings.gradle.kts'
+              if s == 'plugins {':
+                  n = nxt(lines, i)
+                  if 'version "8.5.2"' in n:
+                      return 'build.gradle.kts'
+                  if n == 'id("com.android.application")':
+                      return 'app/build.gradle.kts'
+              if l.startswith('org.gradle.jvmargs'):
+                  return 'gradle.properties'
+              if l.startswith('<?xml'):
+                  return 'app/src/main/AndroidManifest.xml'
+              if l.startswith('package com.nayan.wweanswer'):
+                  n = nxt(lines, i)
+                  if n == 'import android.util.Base64':
+                      return D + 'GeminiClient.kt'
+                  if n == 'import android.Manifest':
+                      return D + 'MainActivity.kt'
+                  if n == 'import android.app.Notification':
+                      return D + 'OverlayService.kt'
+              if l.startswith('name: Build WWE Answer APK'):
+                  return 'SKIP'
+              return None
+          def parse(path):
+              lines = read(path)
+              marks = [(i, lines[i][len('#### FILE '):].strip())
+                       for i in range(len(lines)) if lines[i].startswith('#### FILE ')]
+              if marks:
+                  starts = marks
+                  first = 1
+              else:
+                  starts = [(i, kind(lines, i)) for i in range(len(lines)) if kind(lines, i)]
+                  first = 0
+              out = {}
+              for idx, (i, name) in enumerate(starts):
+                  end = starts[idx + 1][0] if idx + 1 < len(starts) else len(lines)
+                  if name == 'SKIP':
+                      continue
+                  chunk = lines[i + first:end]
+                  while chunk and chunk[-1].strip() == '':
+                      chunk.pop()
+                  out[name] = '\n'.join(chunk) + '\n'
+              return out
+          files = {}
+          srcs = ['code'] + sorted([f for f in os.listdir('.') if f.startswith('update') and os.path.isfile(f)], key=lambda f: (len(f), f))
+          for src in srcs:
+              if os.path.exists(src):
+                  got = parse(src)
+                  print('read', src, '->', len(got), 'files')
+                  files.update(got)
+          need = ['settings.gradle.kts', 'build.gradle.kts', 'gradle.properties',
+                  'app/build.gradle.kts', 'app/src/main/AndroidManifest.xml',
+                  D + 'GeminiClient.kt', D + 'MainActivity.kt', D + 'OverlayService.kt',
+                  D + 'Settings.kt', D + 'Formats.kt', D + 'AiProviders.kt', D + 'AiClient.kt',
+                  D + 'Ui.kt', D + 'CaptureUtil.kt']
+          missing = [n for n in need if n not in files]
+          if missing:
+              print('MISSING:', missing)
+              sys.exit(1)
+          for name, content in files.items():
+              d = os.path.dirname(name)
+              if d:
+                  os.makedirs(d, exist_ok=True)
+              open(name, 'w', encoding='utf-8').write(content)
+              print('wrote', name, content.count('\n'), 'lines')
+          PY
+
+      - name: Build
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk WWE-Answer.apk
+
+      - name: Publish APK as a release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: WWE Answer build ${{ github.run_number }}
+          files: WWE-Answer.apk
