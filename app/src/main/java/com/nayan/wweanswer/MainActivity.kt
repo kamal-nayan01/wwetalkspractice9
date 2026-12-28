@@ -118,7 +118,7 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, dp(48), 1f)
         }
         save.setOnClickListener { saveSettings(apiKey, model, baseUrl, search, wiki) }
-        test.setOnClickListener { testConnection(apiKey, model, baseUrl) }
+        test.setOnClickListener { testConnection(apiKey, model, baseUrl, search, wiki) }
         buttons.addView(save)
         buttons.addView(test)
         root.addView(card(provider, "CONNECTION"))
@@ -285,10 +285,14 @@ class MainActivity : Activity() {
         status.text = "Settings saved"
     }
 
-    private fun testConnection(apiKey: EditText, model: EditText, baseUrl: EditText) {
-        saveSettings(apiKey, model, baseUrl,
-            findViewWithTag("google_search"),
-            findViewWithTag("wiki"))
+    private fun testConnection(
+        apiKey: EditText,
+        model: EditText,
+        baseUrl: EditText,
+        search: CheckBox,
+        wiki: CheckBox
+    ) {
+        saveSettings(apiKey, model, baseUrl, search, wiki)
         status.text = "Testing connection"
         worker.execute {
             val result = GeminiClient.testConnection(
